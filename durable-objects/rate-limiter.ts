@@ -10,14 +10,16 @@ class RateLimiterObject extends DurableObject {
   hits = Array.from({ length: LIMIT }, () => Number.NEGATIVE_INFINITY);
   next = 0;
 
-  hit(): boolean {
+  // 0 means this request was allowed and recorded.
+  retryAfterMs(): number {
     const now = Date.now();
-    if (now - this.hits[this.next] < WINDOW_MS) {
-      return false;
+    const elapsed = now - this.hits[this.next];
+    if (elapsed < WINDOW_MS) {
+      return WINDOW_MS - elapsed;
     }
     this.hits[this.next] = now;
     this.next = (this.next + 1) % LIMIT;
-    return true;
+    return 0;
   }
 }
 

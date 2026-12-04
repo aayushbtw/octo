@@ -1,17 +1,16 @@
-import { HTTPException } from "hono/http-exception";
 import { defineMiddleware } from "void";
 
 import { RateLimiter } from "../durable-objects/rate-limiter";
 
-async function isAllowed(key: string): Promise<boolean> {
+async function retryAfterMs(key: string): Promise<number> {
   try {
-    return await RateLimiter.get(key).hit();
+    return await RateLimiter.get(key).retryAfterMs();
   } catch (error) {
     if (!(error instanceof Error)) {
       throw error;
     }
     if ("overloaded" in error && error.overloaded === true) {
-      return false;
+      return 60_000;
     }
     // Fail open: a limiter outage shouldn't take down a read-only API.
     console.error(
@@ -20,12 +19,18 @@ async function isAllowed(key: string): Promise<boolean> {
         message: "rate limiter unavailable",
       })
     );
-    return true;
+    return 0;
   }
 }
 
+const IPV4_MAPPED = /^::ffff:(?<ipv4>\d{1,3}(?:\.\d{1,3}){3})$/iu;
+
 // One IPv6 client owns a whole /64, so keying on the full address lets it rotate past the limit.
 function clientKey(ip: string): string {
+  const ipv4 = IPV4_MAPPED.exec(ip)?.groups?.ipv4;
+  if (ipv4 !== undefined) {
+    return ipv4;
+  }
   if (!ip.includes(":")) {
     return ip;
   }
@@ -45,9 +50,13 @@ function clientKey(ip: string): string {
 export default defineMiddleware(async (c, next) => {
   const key = clientKey(c.req.header("CF-Connecting-IP") ?? "anonymous");
 
-  if (!(await isAllowed(key))) {
-    throw new HTTPException(429, { message: "Too many requests" });
+  const ms = await retryAfterMs(key);
+  if (ms > 0) {
+    return c.json({ error: "Too many requests" }, 429, {
+      "Retry-After": String(Math.ceil(ms / 1000)),
+    });
   }
 
   await next();
+  return c.res;
 });
