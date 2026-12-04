@@ -50,7 +50,9 @@ function clientKey(ip: string): string {
 export default defineMiddleware(async (c, next) => {
   const key = clientKey(c.req.header("CF-Connecting-IP") ?? "anonymous");
 
+  const start = performance.now();
   const ms = await retryAfterMs(key);
+  c.get("timings").rlMs = performance.now() - start;
   if (ms > 0) {
     return c.json({ error: "Too many requests" }, 429, {
       "Retry-After": String(Math.ceil(ms / 1000)),
