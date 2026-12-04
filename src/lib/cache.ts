@@ -1,26 +1,28 @@
-import { createMiddleware } from "hono/factory";
+import type { Context } from "hono";
 
-interface CacheOptions {
-  ttl: number;
+export async function cached<T>(
+  c: Context,
+  key: string,
+  ttl: number,
+  load: () => Promise<T>
+): Promise<T> {
+  const store = caches.default;
+  // The Cache API only works on the worker's own custom domain.
+  const cacheKey = new Request(new URL(`/__cache/${key}`, c.req.url));
+
+  const hit = await store.match(cacheKey);
+  if (hit) {
+    return await hit.json<T>();
+  }
+
+  const value = await load();
+  c.executionCtx.waitUntil(
+    store.put(
+      cacheKey,
+      Response.json(value, {
+        headers: { "Cache-Control": `public, max-age=${ttl}` },
+      })
+    )
+  );
+  return value;
 }
-
-export const cache = ({ ttl }: CacheOptions) =>
-  createMiddleware(async (c, next) => {
-    const store = caches.default;
-    const cacheKey = new Request(c.req.url, { method: "GET" });
-
-    const cached = await store.match(cacheKey);
-    if (cached) {
-      c.res = new Response(cached.body, cached);
-      return;
-    }
-
-    await next();
-
-    if (c.res.ok) {
-      const response = c.res.clone();
-      const cachedResponse = new Response(response.body, response);
-      cachedResponse.headers.set("Cache-Control", `public, max-age=${ttl}`);
-      c.executionCtx.waitUntil(store.put(cacheKey, cachedResponse));
-    }
-  });

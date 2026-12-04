@@ -2,15 +2,13 @@ import { HTTPException } from "hono/http-exception";
 import { parse } from "node-html-parser";
 import { defineHandler } from "void";
 
-import { cache } from "../../src/lib/cache";
-import { fetchGitHub } from "../../src/lib/github";
+import { cached } from "../../src/lib/cache";
+import { fetchGitHubHtml, parseUsername } from "../../src/lib/github";
 
 const SIX_HOURS = 21_600;
 const ONE_HOUR = 3600;
 
 type Range = "all" | "last" | number[];
-
-const USERNAME = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/iu;
 
 function parseRange(query: string[] = []): Range {
   const params = query.filter(Boolean);
@@ -32,27 +30,8 @@ function parseRange(query: string[] = []): Range {
   return years;
 }
 
-async function fetchHtml(
-  path: string,
-  username: string,
-  headers?: Record<string, string>
-) {
-  const res = await fetchGitHub(path, headers);
-
-  if (res.status === 404) {
-    throw new HTTPException(404, {
-      message: `GitHub user "${username}" not found.`,
-    });
-  }
-  if (!res.ok) {
-    throw new HTTPException(502, { message: "Bad gateway" });
-  }
-
-  return await res.text();
-}
-
 async function fetchYears(username: string) {
-  const html = await fetchHtml(
+  const html = await fetchGitHubHtml(
     `/${username}?action=show&controller=profiles&tab=contributions&user_id=${username}`,
     username,
     { "X-Requested-With": "XMLHttpRequest" }
@@ -94,49 +73,69 @@ function parseHtml(html: string) {
   return { total, contributions };
 }
 
-export const GET = defineHandler(
-  async (c, next) => {
-    const range = parseRange(c.req.queries("y"));
-    const currentYear = new Date().getFullYear();
-    const isPastOnly =
-      Array.isArray(range) && range.every((year) => year < currentYear);
-    return await cache({ ttl: isPastOnly ? SIX_HOURS : ONE_HOUR })(c, next);
-  },
-  async (c) => {
-    const range = parseRange(c.req.queries("y"));
-    const { username } = c.req.param();
-    if (!USERNAME.test(username)) {
-      throw new HTTPException(404, {
-        message: `GitHub user "${username}" not found.`,
-      });
-    }
+export const GET = defineHandler(async (c) => {
+  const range = parseRange(c.req.queries("y"));
+  const username = parseUsername(c.req.param().username);
+  const currentYear = new Date().getFullYear();
 
-    if (range === "last") {
-      const html = await fetchHtml(
-        `/users/${username}/contributions`,
-        username
-      );
-      const { total, contributions } = parseHtml(html);
-      return c.json({ total: { lastYear: total }, contributions });
-    }
-
-    const years = range === "all" ? await fetchYears(username) : range;
-    const calendars = await Promise.all(
-      years.map(async (year) =>
+  const fetchCalendar = async (year: number) =>
+    await cached(
+      c,
+      `contributions/${username}/${year}`,
+      year < currentYear ? SIX_HOURS : ONE_HOUR,
+      async () =>
         parseHtml(
-          await fetchHtml(
+          await fetchGitHubHtml(
             `/users/${username}/contributions?from=${year}-01-01&to=${year}-12-31`,
             username
           )
         )
-      )
     );
 
-    return c.json({
-      total: Object.fromEntries(
-        years.map((year, i) => [year, calendars[i].total])
-      ),
-      contributions: calendars.flatMap((calendar) => calendar.contributions),
-    });
+  if (range === "last") {
+    const { total, contributions } = await cached(
+      c,
+      `contributions/${username}/last`,
+      ONE_HOUR,
+      async () =>
+        parseHtml(
+          await fetchGitHubHtml(`/users/${username}/contributions`, username)
+        )
+    );
+    c.header("Cache-Control", `public, max-age=${ONE_HOUR}`);
+    return c.json({ total: { lastYear: total }, contributions });
   }
-);
+
+  const [found, current] =
+    range === "all"
+      ? await Promise.all([
+          cached(
+            c,
+            `years/${username}`,
+            ONE_HOUR,
+            async () => await fetchYears(username)
+          ),
+          fetchCalendar(currentYear),
+        ])
+      : [range, undefined];
+  const years = [...new Set(found)].toSorted((a, b) => a - b);
+
+  const calendars = await Promise.all(
+    years.map(async (year) =>
+      year === currentYear && current ? current : await fetchCalendar(year)
+    )
+  );
+
+  const isPastOnly =
+    range !== "all" && years.every((year) => year < currentYear);
+  c.header(
+    "Cache-Control",
+    `public, max-age=${isPastOnly ? SIX_HOURS : ONE_HOUR}`
+  );
+  return c.json({
+    total: Object.fromEntries(
+      years.map((year, i) => [year, calendars[i].total])
+    ),
+    contributions: calendars.flatMap((calendar) => calendar.contributions),
+  });
+});

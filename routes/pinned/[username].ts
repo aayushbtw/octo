@@ -1,9 +1,8 @@
-import { HTTPException } from "hono/http-exception";
 import { parse } from "node-html-parser";
 import { defineHandler } from "void";
 
-import { cache } from "../../src/lib/cache";
-import { fetchGitHub } from "../../src/lib/github";
+import { cached } from "../../src/lib/cache";
+import { fetchGitHubHtml, parseUsername } from "../../src/lib/github";
 
 const TWO_HOURS = 7200;
 
@@ -14,19 +13,6 @@ interface PinnedRepo {
   language: string;
   stars: number;
   forks: number;
-}
-
-async function fetchHtml(username: string): Promise<string> {
-  const res = await fetchGitHub(username);
-
-  if (res.status === 404) {
-    throw new HTTPException(404, { message: "User not found" });
-  }
-  if (!res.ok) {
-    throw new HTTPException(502, { message: "Bad gateway" });
-  }
-
-  return await res.text();
 }
 
 function parseHtml(html: string): PinnedRepo[] {
@@ -71,9 +57,11 @@ function parseHtml(html: string): PinnedRepo[] {
   return pinned;
 }
 
-export const GET = defineHandler(cache({ ttl: TWO_HOURS }), async (c) => {
-  const { username } = c.req.param();
-  const html = await fetchHtml(username);
-  const data = parseHtml(html);
+export const GET = defineHandler(async (c) => {
+  const username = parseUsername(c.req.param().username);
+  const data = await cached(c, `pinned/${username}`, TWO_HOURS, async () =>
+    parseHtml(await fetchGitHubHtml(`/${username}`, username))
+  );
+  c.header("Cache-Control", `public, max-age=${TWO_HOURS}`);
   return c.json(data);
 });
