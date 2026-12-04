@@ -7,6 +7,7 @@ import { fetchGitHubHtml, parseUsername } from "../../src/lib/github";
 
 const SIX_HOURS = 21_600;
 const ONE_HOUR = 3600;
+const SEVEN_DAYS = 604_800;
 
 type Range = "all" | "last" | number[];
 
@@ -106,25 +107,32 @@ export const GET = defineHandler(async (c) => {
     return c.json({ total: { lastYear: total }, contributions });
   }
 
-  const [found, current] =
-    range === "all"
-      ? await Promise.all([
-          cached(
-            c,
-            `years/${username}`,
-            ONE_HOUR,
-            async () => await fetchYears(username)
-          ),
-          fetchCalendar(currentYear),
-        ])
-      : [range, undefined];
-  const years = [...new Set(found)].toSorted((a, b) => a - b);
-
-  const calendars = await Promise.all(
-    years.map(async (year) =>
-      year === currentYear && current ? current : await fetchCalendar(year)
-    )
-  );
+  const current = range === "all" ? fetchCalendar(currentYear) : undefined;
+  const loadYears = async () => {
+    if (range !== "all") {
+      return range;
+    }
+    const joinYear = await cached(c, `join/${username}`, SEVEN_DAYS, async () =>
+      Math.min(...(await fetchYears(username)))
+    );
+    return Array.from(
+      { length: currentYear - joinYear + 1 },
+      (_, i) => joinYear + i
+    );
+  };
+  const loadCalendars = async () => {
+    const list = [...new Set(await loadYears())].toSorted((a, b) => a - b);
+    const loaded = await Promise.all(
+      list.map(async (year) =>
+        year === currentYear && current
+          ? await current
+          : await fetchCalendar(year)
+      )
+    );
+    return { calendars: loaded, years: list };
+  };
+  // current joins this Promise.all so its rejection stays handled when the year list fails first.
+  const [{ years, calendars }] = await Promise.all([loadCalendars(), current]);
 
   const isPastOnly =
     range !== "all" && years.every((year) => year < currentYear);
