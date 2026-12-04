@@ -20,6 +20,8 @@ jobs:
           node-version: 24
           cache: true
           run-install: true
+      - run: vp exec void prepare
+      - run: vp run check
       - name: Deploy
         env:
           # Add this scoped token at Settings → Secrets and variables → Actions.
