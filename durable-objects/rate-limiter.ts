@@ -14,11 +14,14 @@ class RateLimiterObject extends DurableObject {
   retryAfterMs(): number {
     const now = Date.now();
     const elapsed = now - this.hits[this.next];
+
     if (elapsed < WINDOW_MS) {
       return WINDOW_MS - elapsed;
     }
+
     this.hits[this.next] = now;
     this.next = (this.next + 1) % LIMIT;
+
     return 0;
   }
 }

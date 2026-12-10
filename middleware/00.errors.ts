@@ -12,8 +12,10 @@ export default defineMiddleware(async (c, next) => {
   if (c.error) {
     if (isHTTPException(c.error)) {
       c.res = c.json({ error: c.error.message }, c.error.status);
+
       return;
     }
+
     console.error(
       JSON.stringify({
         error: c.error.message,
@@ -22,6 +24,7 @@ export default defineMiddleware(async (c, next) => {
       })
     );
     c.res = c.json({ error: "Internal server error" }, 500);
+
     return;
   }
 

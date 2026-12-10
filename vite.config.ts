@@ -14,6 +14,13 @@ export default defineConfig({
     ignorePatterns: [...(core.ignorePatterns ?? []), ".claude/**"],
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     options: { typeAware: true, typeCheck: true },
+    overrides: [
+      {
+        // oxc#30960: this rule crashes oxlint 1.97 on `declare module`. Drop once vite-plus ships the fix.
+        files: ["middleware/00.timing.ts"],
+        rules: { "anti-slop/require-readable-spacing": "off" },
+      },
+    ],
     rules: {
       // The code uses function declarations; core's func-style default demands expressions.
       "func-style": ["error", "declaration", { allowArrowFunctions: true }],

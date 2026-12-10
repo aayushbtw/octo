@@ -22,6 +22,7 @@ function parseHtml(html: string): PinnedRepo[] {
 
   for (const item of items) {
     const anchor = item.querySelector("a.text-bold");
+
     if (!anchor) {
       continue;
     }
@@ -40,10 +41,13 @@ function parseHtml(html: string): PinnedRepo[] {
     let forks = 0;
 
     const links = item.querySelectorAll("a.pinned-item-meta");
+
     for (const link of links) {
       const linkHref = link.getAttribute("href") ?? "";
+
       const count =
         Number.parseInt(link.text.trim().replaceAll(",", ""), 10) || 0;
+
       if (linkHref.includes("/stargazers")) {
         stars = count;
       } else if (linkHref.includes("/forks")) {
@@ -59,9 +63,12 @@ function parseHtml(html: string): PinnedRepo[] {
 
 export const GET = defineHandler(async (c) => {
   const username = parseUsername(c.req.param().username);
+
   const data = await cached(c, `pinned/${username}`, TWO_HOURS, async () =>
     parseHtml(await fetchGitHubHtml(`/${username}`, username))
   );
+
   c.header("Cache-Control", `public, max-age=${TWO_HOURS}`);
+
   return c.json(data);
 });

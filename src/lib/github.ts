@@ -14,6 +14,7 @@ export function parseUsername(raw: string): string {
   if (!USERNAME.test(raw)) {
     throw notFound(raw);
   }
+
   return raw.toLowerCase();
 }
 
@@ -34,6 +35,7 @@ export async function fetchGitHubHtml(
   if (res.status === 404) {
     throw notFound(username);
   }
+
   if (!res.ok) {
     throw new HTTPException(502, { message: "Bad gateway" });
   }

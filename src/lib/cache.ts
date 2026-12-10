@@ -15,19 +15,23 @@ export async function cached<T>(
   const matchStart = performance.now();
   const hit = await store.match(cacheKey);
   timings.cacheMs += performance.now() - matchStart;
+
   if (hit) {
     timings.hits += 1;
+
     return await hit.json<T>();
   }
 
   timings.misses += 1;
   const loadStart = performance.now();
   let value: T;
+
   try {
     value = await load();
   } finally {
     timings.ghMs += performance.now() - loadStart;
   }
+
   c.executionCtx.waitUntil(
     store.put(
       cacheKey,
@@ -36,5 +40,6 @@ export async function cached<T>(
       })
     )
   );
+
   return value;
 }
