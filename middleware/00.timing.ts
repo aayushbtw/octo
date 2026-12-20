@@ -21,26 +21,32 @@ export default defineMiddleware(
   async (c, next) =>
     await serverTiming(c, async () => {
       const start = performance.now();
+
       const timings: RequestTimings = {
         cacheMs: 0,
         ghMs: 0,
         hits: 0,
         misses: 0,
       };
+
       c.set("timings", timings);
 
       await next();
 
       const totalMs = performance.now() - start;
+
       if (timings.rlMs !== undefined) {
         setMetric(c, "rl", timings.rlMs);
       }
+
       if (timings.hits + timings.misses > 0) {
         setMetric(c, "cache", timings.cacheMs);
       }
+
       if (timings.misses > 0) {
         setMetric(c, "gh", timings.ghMs);
       }
+
       setMetric(c, "total", totalMs);
 
       console.log(
